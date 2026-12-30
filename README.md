@@ -11,7 +11,7 @@ Pick up a currency item for use (right click) and hover an item.
 - **Mouse wheel**: select a modifier. Past either end of the list it goes on to the modifiers that may be removed, and back.
 - **Ctrl + mouse wheel**: pick what you want. Your picks and their odds add up in the panel beside the list.
   - On a modifier that can be added, it picks a tier. Better tiers count too.
-  - On a modifier that may be removed, it marks the ones you are fine with losing. With a Fracturing Orb, it marks the ones you want to fracture.
+  - On a modifier that may be removed, it marks the ones you are fine with losing.  
   - With a Divine Orb, it picks a value.
 
 Your picks are remembered for each item until HUD closes.
@@ -79,7 +79,9 @@ Active omens in your inventory are included in the odds. A panel lists them and 
 
 **Vaal Orb**
 
-![Vaal Orb on a belt](Samples/Sample_Vaal.png)
+![Vaal Orb on Headhunter](Samples/Sample_Vaal.png)  
+![Architect's Orb on Headhunter](Samples/Sample_DoubleCorrupt.png)  
+Poof btw
 
 **Perfect Chaos Orb**
 
