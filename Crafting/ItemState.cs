@@ -19,6 +19,9 @@ public sealed record ItemState(string Path, HashSet<string> Tags, Rarity Rarity,
     /// <summary>The groups of each enchantment that corruption added.</summary>
     public IReadOnlyList<string[]> Enchantments { get; init; } = [];
 
+    /// <summary>False for flasks, charms and relics.</summary>
+    public bool CanBeRare { get; init; } = true;
+
     /// <summary>It can't be corrupted again.</summary>
     public bool TwiceCorrupted { get; init; }
 

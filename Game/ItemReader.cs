@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Text;
 using ExileCore2;
 using ExileCore2.PoEMemory.Components;
 using ExileCore2.PoEMemory.MemoryObjects;
@@ -39,10 +40,10 @@ public static class ItemReader
     }
 
     /// <summary>
-    /// The name of a unique item, or the random name of a rare one, which it keeps as long as it is rare. As the addresses
-    /// of its words, so it is the same in every language. Null for normal and magic items, which have none.
+    /// The name of a unique item, or the random name of a rare one, which it keeps as long as it is rare. Null for normal and
+    /// magic items, which have none. As text: the addresses of the words change when the game loads its tables again.
     /// </summary>
-    private static string Name(IMemory memory, Mods mods)
+    public static string Name(IMemory memory, Mods mods)
     {
         const int size = 16; // of a reference: the word's record, then its file
         const int most = 8;
@@ -52,11 +53,46 @@ public static class ItemReader
         var length = words.Last - words.First;
         if (words.First == 0 || length <= 0 || length % size != 0 || length > most * size)
             return null;
-        var bytes = memory.ReadBytes(words.First, (int)length);
-        return bytes?.Length == length
-            ? string.Join(" ", Enumerable.Range(0, bytes.Length / size).Select(i => BitConverter.ToInt64(bytes, i * size).ToString("X")))
-            : null;
+        var texts = Enumerable.Range(0, (int)length / size).Select(i => DatRows.Word(memory, memory.Read<long>(words.First + i * size))).ToArray();
+        return texts.Any(string.IsNullOrEmpty) ? null : string.Concat(texts); // the second word starts with a space
     }
+
+    /// <summary>
+    /// All that decides what currency can do to an item. When it is the same as before, nothing has to be calculated again.
+    /// Null when it isn't an item with mods.
+    /// </summary>
+    public static string Fingerprint(IMemory memory, Entity item)
+    {
+        var mods = item?.GetComponent<Mods>();
+        if (mods is null or { Address: 0 })
+            return null;
+        var itemBase = item.GetComponent<Base>();
+        var text = new StringBuilder(item.Path);
+        void Add<T>(T value) => text.Append('|').Append(value);
+
+        Add(Name(memory, mods));
+        Add(mods.ItemRarity);
+        Add(mods.ItemLevel);
+        Add(mods.Identified);
+        Add(mods.IsMirrored);
+        Add(mods.IsSanctified);
+        Add(itemBase?.isCorrupted);
+        Add(ItemFlags.IsTwiceCorrupted(memory, itemBase));
+        Add(memory.Read<long>(mods.Address + GameOffsets.ModsQualityType));
+        Add(memory.Read<int>(mods.Address + GameOffsets.ModsQualityAmount));
+        Add(ItemFlags.FracturedCount(memory, mods));
+        foreach (var mod in mods.ItemMods ?? new List<ItemMod>()) // of all kinds
+        {
+            Add(mod.ModRecord?.Key);
+            Add(ItemFlags.OriginByte(memory, mod));
+            foreach (var value in mod.Values ?? new List<int>())
+                Add(value);
+        }
+
+        return text.ToString();
+    }
+
+    public static bool HasMods(Entity item) => item.GetComponent<Mods>() is { Address: not 0 };
 
     /// <summary>By the mod that only Headhunter has, so in any language.</summary>
     public static bool IsHeadhunter(Entity item) =>

@@ -18,6 +18,9 @@ public class ProphecySettings : ISettings
 
     [Submenu]
     public CurrencySettings Currency { get; set; } = new();
+    /// <summary>What ShiftToUse is for.</summary>
+    [Submenu]
+    public CurrencySettings BlockedCurrency { get; set; } = new();
 
     public ToggleNode ShowOmens { get; set; } = new ToggleNode(true);
     public RangeNode<float> TextScale { get; set; } = new RangeNode<float>(1f, 0.5f, 2f);
@@ -27,7 +30,7 @@ public class ProphecySettings : ISettings
     public HotkeyNodeV2 DumpKey { get; set; } = new HotkeyNodeV2(Keys.NumPad6);
 }
 
-/// <summary>Which currency the plugin does something for.</summary>
+/// <summary>A toggle for each kind of currency.</summary>
 [Submenu]
 public class CurrencySettings
 {

@@ -6,13 +6,14 @@ namespace Prophecy.UI;
 
 /// <summary>
 /// Takes the mouse wheel while the panels are open, and left clicks when asked to; HUD has no API for it. A WH_MOUSE_LL
-/// hook on its own thread, as in the Delirium plugin. The game doesn't get what is taken here. That includes the wheel
+/// hook on its own thread, as in the Delirium plugin, and only while it is needed. The game doesn't get what is taken here. That includes the wheel
 /// with Ctrl held, which would change stash tabs.
 /// </summary>
 public sealed class MouseHook : IDisposable
 {
-    private const int WH_MOUSE_LL = 14, WM_MOUSEWHEEL = 0x20A, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_QUIT = 0x12,
-        VK_SHIFT = 0x10, VK_CONTROL = 0x11, Notch = 120, HoldMs = 250;
+    private const int WH_MOUSE_LL = 14, WM_NULL = 0, WM_MOUSEWHEEL = 0x20A, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_QUIT = 0x12,
+        VK_SHIFT = 0x10, VK_CONTROL = 0x11, Notch = 120, HoldMs = 250, JoinMs = 1000;
+    private const int IdleMs = 2000, CheckMs = 250, LongestPressMs = 5000, LostMs = 1000, RetryMs = 5000;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct HookData
@@ -33,6 +34,8 @@ public sealed class MouseHook : IDisposable
         public int X, Y;
     }
 
+    private readonly record struct Point(int X, int Y);
+
     private delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -46,6 +49,12 @@ public sealed class MouseHook : IDisposable
     [DllImport("user32.dll")]
     private static extern bool PostThreadMessage(uint thread, uint msg, UIntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
+    private static extern UIntPtr SetTimer(IntPtr hwnd, UIntPtr id, uint ms, IntPtr proc);
+    [DllImport("user32.dll")]
+    private static extern bool KillTimer(IntPtr hwnd, UIntPtr id);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Point at);
+    [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int key);
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
@@ -56,9 +65,13 @@ public sealed class MouseHook : IDisposable
     public static bool IsDown(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
 
     private readonly HookProc _proc; // kept here so it isn't garbage collected while Windows has it
+    private readonly object _lock = new(); // for the four after it
     private Thread _thread;
+    private bool _hooked;
+    private long _keepUntil, _retryAt;
     private uint _threadId;
-    private long _until, _blockUntil;
+    private long _until, _blockUntil, _lastSeen;
+    private Point _cursor;
     private bool _tookPress; // only used by the hook's thread
     private int _delta, _ctrlDelta;
 
@@ -67,23 +80,53 @@ public sealed class MouseHook : IDisposable
 
     public MouseHook() => _proc = Callback;
 
-    /// <summary>Call every frame the panels are open. It lets go by itself soon after the last call.</summary>
-    public void Hold()
+    /// <summary>
+    /// Call every frame the hook may be needed soon. It takes nothing yet. Without calls the hook removes itself after a
+    /// moment, also when the plugin is switched off.
+    /// </summary>
+    public void Keep()
     {
-        if (_thread == null)
-            Start();
-        Volatile.Write(ref _until, Environment.TickCount64 + HoldMs);
+        lock (_lock)
+        {
+            var now = Environment.TickCount64;
+            _keepUntil = now + IdleMs;
+            if (_hooked && IsLost(now))
+                Stop();
+            if (!_hooked && now >= _retryAt)
+                Start(now);
+        }
     }
 
-    /// <summary>Call every frame after Hold. Left clicks are blocked unless Shift is held. Ends by itself like Hold.</summary>
+    /// <summary>Call when the hook isn't needed any more. It goes as soon as a blocked press is released.</summary>
+    public void Unhook()
+    {
+        lock (_lock)
+        {
+            if (!_hooked)
+                return;
+            Release();
+            _keepUntil = Math.Min(_keepUntil, Environment.TickCount64);
+            PostThreadMessage(_threadId, WM_NULL, UIntPtr.Zero, IntPtr.Zero); // so that it looks now
+        }
+    }
+
+    /// <summary>Call every frame after Keep while the wheel is needed. It lets go by itself soon after the last call.</summary>
+    public void HoldWheel() => Volatile.Write(ref _until, Environment.TickCount64 + HoldMs);
+
+    public void ReleaseWheel()
+    {
+        Volatile.Write(ref _until, 0);
+        Interlocked.Exchange(ref _delta, 0);
+        Interlocked.Exchange(ref _ctrlDelta, 0);
+    }
+
+    /// <summary>Call every frame after Keep. Left clicks are blocked unless Shift is held. Ends by itself like HoldWheel.</summary>
     public void BlockClicks(bool block) => Volatile.Write(ref _blockUntil, block ? Environment.TickCount64 + HoldMs : 0);
 
     public void Release()
     {
-        Volatile.Write(ref _until, 0);
+        ReleaseWheel();
         BlockClicks(false);
-        Interlocked.Exchange(ref _delta, 0);
-        Interlocked.Exchange(ref _ctrlDelta, 0);
     }
 
     /// <summary>Whole notches since the last call, without and with Ctrl. Down is positive, the way a list moves.</summary>
@@ -100,27 +143,78 @@ public sealed class MouseHook : IDisposable
         }
     }
 
-    private void Start()
+    /// <summary>
+    /// Windows removes a hook that answers too slowly, and doesn't say so. The cursor then moves without the hook seeing it.
+    /// </summary>
+    private bool IsLost(long now)
     {
-        using var ready = new ManualResetEventSlim();
-        _thread = new Thread(() =>
-        {
-            _threadId = GetCurrentThreadId();
-            var hook = SetWindowsHookEx(WH_MOUSE_LL, _proc, GetModuleHandle(null), 0);
-            if (hook == IntPtr.Zero)
-                Error = $"mouse: SetWindowsHookEx failed ({Marshal.GetLastWin32Error()})";
-            ready.Set();
-            if (hook == IntPtr.Zero)
-                return;
-            while (GetMessage(out _, IntPtr.Zero, 0, 0) > 0) { }
-            UnhookWindowsHookEx(hook);
-        }) { IsBackground = true, Name = "Prophecy.MouseHook" };
+        if (!GetCursorPos(out var at) || at == _cursor)
+            return false;
+        _cursor = at;
+        return now - Volatile.Read(ref _lastSeen) > LostMs;
+    }
+
+    private void Start(long now)
+    {
+        _thread?.Join(JoinMs); // the last one may still be on its way out
+        var ready = new ManualResetEventSlim();
+        _tookPress = false;
+        Volatile.Write(ref _lastSeen, now);
+        _thread = new Thread(() => Run(ready)) { IsBackground = true, Name = "Prophecy.MouseHook" };
+        _hooked = true;
         _thread.Start();
-        ready.Wait(2000);
+        ready.Wait(JoinMs);
+        if (Error == null)
+            return;
+        _hooked = false;
+        _retryAt = now + RetryMs;
+    }
+
+    private void Run(ManualResetEventSlim ready)
+    {
+        _threadId = GetCurrentThreadId();
+        var hook = SetWindowsHookEx(WH_MOUSE_LL, _proc, GetModuleHandle(null), 0);
+        Error = hook == IntPtr.Zero ? $"mouse: SetWindowsHookEx failed ({Marshal.GetLastWin32Error()})" : null;
+        var timer = hook == IntPtr.Zero ? UIntPtr.Zero : SetTimer(IntPtr.Zero, UIntPtr.Zero, CheckMs, IntPtr.Zero);
+        ready.Set();
+        if (hook == IntPtr.Zero)
+            return;
+        while (GetMessage(out _, IntPtr.Zero, 0, 0) > 0 && !IsDone()) { }
+        KillTimer(IntPtr.Zero, timer);
+        UnhookWindowsHookEx(hook);
+    }
+
+    /// <summary>Nobody needs the hook any more. Asked by the hook's thread, now and then.</summary>
+    private bool IsDone()
+    {
+        if (!Monitor.TryEnter(_lock)) // Stop holds it while it waits for this thread
+            return false;
+        try
+        {
+            var now = Environment.TickCount64;
+            if (now < _keepUntil || _tookPress && now < _keepUntil + LongestPressMs)
+                return false;
+            _hooked = false;
+            return true;
+        }
+        finally
+        {
+            Monitor.Exit(_lock);
+        }
+    }
+
+    private void Stop()
+    {
+        if (_hooked)
+            PostThreadMessage(_threadId, WM_QUIT, UIntPtr.Zero, IntPtr.Zero);
+        _thread?.Join(JoinMs);
+        _thread = null;
+        _hooked = false;
     }
 
     private IntPtr Callback(int code, IntPtr wParam, IntPtr lParam)
     {
+        Volatile.Write(ref _lastSeen, Environment.TickCount64);
         if (code >= 0 && (int)wParam == WM_MOUSEWHEEL && Environment.TickCount64 < Volatile.Read(ref _until))
         {
             var data = Marshal.PtrToStructure<HookData>(lParam);
@@ -151,10 +245,7 @@ public sealed class MouseHook : IDisposable
     public void Dispose()
     {
         Release();
-        if (_thread == null)
-            return;
-        PostThreadMessage(_threadId, WM_QUIT, UIntPtr.Zero, IntPtr.Zero);
-        _thread.Join(1000);
-        _thread = null;
+        lock (_lock)
+            Stop();
     }
 }

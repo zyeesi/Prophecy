@@ -15,34 +15,42 @@ public sealed class SettingsMenu
 
     private readonly ProphecySettings _settings;
     private readonly WeightStore _weights;
-    private readonly (string Name, ToggleNode Node)[] _currency;
+    private readonly (string Name, ToggleNode Node)[] _currency, _blocked;
 
     public SettingsMenu(ProphecySettings settings, WeightStore weights)
     {
         _settings = settings;
         _weights = weights;
-        var currency = settings.Currency;
-        _currency =
+        _currency = Toggles(settings.Currency);
+        _blocked = Toggles(settings.BlockedCurrency);
+    }
+
+    private static (string Name, ToggleNode Node)[] Toggles(CurrencySettings currency) =>
         [
             ("Transmutation, Augmentation", currency.TransmutationAndAugmentation), ("Regal Orb", currency.Regal), ("Exalted Orb", currency.Exalted),
             ("Chaos Orb", currency.Chaos), ("Essences, alloys", currency.EssencesAndAlloys), ("Orb of Annulment", currency.Annulment),
             ("Fracturing Orb", currency.Fracturing), ("Divine Orb", currency.Divine), ("Abyssal bones", currency.AbyssalBones),
             ("Vaal Orb", currency.Vaal), ("Architect's Orb", currency.Architect), ("Vaal Cultivation Orb", currency.VaalCultivation)
         ];
-    }
 
     public void Draw()
     {
         Section("General");
         Toggle("Only in peaceful areas", _settings.OnlyInPeacefulAreas, "Hideouts, towns and other areas without monsters. Anywhere else the plugin does nothing.");
-        Toggle("Hold Shift to use currency", _settings.ShiftToUse,
-            "Once you have picked modifiers for an item, a left click with currency on it is blocked unless you hold Shift.");
         Slider("Items to remember", _settings.SavedItems,
             "How many items keep the modifiers you picked, until HUD closes. After that, the item you hovered longest ago is forgotten.\n\n0 forgets them as soon as the panels close.");
 
         Section("Currency");
         ImGui.TextDisabled("Nothing is shown for currency that is off, and the mouse wheel works as usual.");
-        DrawCurrency();
+        DrawCurrency("Currency", _currency);
+
+        Section("Accidental clicks");
+        Toggle("Hold Shift to use currency", _settings.ShiftToUse,
+            "A left click with currency on an item is blocked unless you hold Shift. This also goes for currency that is off above, and when it can't be used on the item.");
+        ImGui.BeginDisabled(!_settings.ShiftToUse.Value);
+        ImGui.TextDisabled("Currency that is off here can be used without Shift.");
+        DrawCurrency("Blocked", _blocked);
+        ImGui.EndDisabled();
 
         Section("Panels");
         Toggle("Show active omens", _settings.ShowOmens,
@@ -62,11 +70,11 @@ public sealed class SettingsMenu
         Tip("Hover an item, with currency on the cursor or not, and press this key. It writes what the plugin reads to a file in config/Prophecy/Logs.");
     }
 
-    private void DrawCurrency()
+    private static void DrawCurrency(string id, (string Name, ToggleNode Node)[] currency)
     {
-        if (!ImGui.BeginTable("Currency", CurrencyColumns, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoHostExtendX))
+        if (!ImGui.BeginTable(id, CurrencyColumns, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoHostExtendX))
             return;
-        foreach (var (name, node) in _currency)
+        foreach (var (name, node) in currency)
         {
             ImGui.TableNextColumn();
             Toggle(name, node);

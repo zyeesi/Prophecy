@@ -176,6 +176,9 @@ public sealed class ItemDump
     {
         Section("Prediction");
         Field("ItemReader.Read", () => ItemReader.Read(_gc, item));
+        Field("ItemReader.Fingerprint", () => ItemReader.Fingerprint(_gc.Memory, item));
+        Field("RareNames.Count", () => _prophet?.Catalog()?.RareNames.Count);
+        Field("RareNames.Fit", () => _prophet?.Catalog()?.RareNames.Fit(ItemReader.Tags(item)));
         string path = null;
         Field("Orb", () => (path = Prophet.OrbPath(_gc)) == null ? null : $"{path} {Orb.Find(path)}");
         if (Orb.Find(path) is not { } orb)

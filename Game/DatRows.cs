@@ -4,6 +4,7 @@ using ExileCore2;
 using ExileCore2.PoEMemory;
 using ExileCore2.PoEMemory.FilesInMemory;
 using ExileCore2.Shared.Interfaces;
+using Prophecy.Offsets;
 
 namespace Prophecy.Game;
 
@@ -23,6 +24,9 @@ public static class DatRows
     /// <summary>The metadata path of the base type that a reference is to, or null.</summary>
     public static string BaseType(GameController gc, long address) =>
         gc.Files.BaseItemTypes.ContentsAddr.TryGetValue(gc.Memory.Read<long>(address), out var type) ? type?.Metadata : null;
+
+    /// <summary>The text of a row of Words.dat.</summary>
+    public static string Word(IMemory memory, long row) => memory.ReadStringU(memory.Read<long>(row + GameOffsets.WordText));
 
     /// <summary>The addresses of the entries of a list: int64 count, then the address of the first.</summary>
     public static IEnumerable<long> List(IMemory memory, long address, int size)

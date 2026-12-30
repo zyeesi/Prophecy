@@ -11,7 +11,7 @@ using Prophecy.Offsets;
 namespace Prophecy.Game;
 
 /// <summary>
-/// Which Uniques are Vaal (UniqueOrigins.dat, by the address of the name), and which of their modifiers can be replaced
+/// Which Uniques are Vaal (UniqueOrigins.dat, by name), and which of their modifiers can be replaced
 /// (Incursion2MutatedUniqueModsClient.dat, which has one row with a list).
 /// </summary>
 public sealed class VaalUniques
@@ -21,7 +21,7 @@ public sealed class VaalUniques
     private const int RetryMs = 5000;
 
     private readonly GameController _gc;
-    private HashSet<long> _vaal = [], _replaceable = [];
+    private HashSet<string> _vaal = [], _replaceable = []; // names, and keys of mods
     private long _retryAt;
 
     public VaalUniques(GameController gc) => _gc = gc;
@@ -34,9 +34,9 @@ public sealed class VaalUniques
             _retryAt = Environment.TickCount64 + RetryMs;
             var memory = _gc.Memory;
             _vaal = DatRows.Of(_gc, Origins).Where(row => memory.ReadStringU(memory.Read<long>(memory.Read<long>(row + GameOffsets.UniqueOriginOrigin))) == Vaal)
-                .Select(row => memory.Read<long>(row)).ToHashSet();
-            _replaceable = DatRows.Of(_gc, Replaced).SelectMany(row => DatRows.List(memory, row + GameOffsets.MutatedUniqueMods, DatRows.ReferenceSize))
-                .Select(at => memory.Read<long>(at)).ToHashSet();
+                .Select(row => DatRows.Word(memory, memory.Read<long>(row))).Where(name => !string.IsNullOrEmpty(name)).ToHashSet();
+            _replaceable = DatRows.Of(_gc, Replaced).SelectMany(row => DatRows.Ids(memory, row + GameOffsets.MutatedUniqueMods))
+                .Where(key => !string.IsNullOrEmpty(key)).ToHashSet();
         }
 
         return _vaal.Count > 0 && _replaceable.Count > 0;
@@ -48,11 +48,11 @@ public sealed class VaalUniques
         var mods = item.GetComponent<Mods>();
         if (!Load() || mods is null or { Address: 0 })
             return null;
-        var name = _gc.Memory.Read<long>(mods.ModsStruct.UniqueName.First);
+        var name = ItemReader.Name(_gc.Memory, mods);
         var records = (mods.ExplicitMods ?? []).Select(m => m.ModRecord).Where(m => m != null).ToList();
         var picture = item.GetComponent<RenderItem>()?.ResourcePath ?? "";
-        return new Cultivation(_vaal.Contains(name), records.Any(m => m.Key.StartsWith(VaalMod, StringComparison.Ordinal)),
-            records.Where(m => _replaceable.Contains(m.Address)).Select(m => m.Key).ToArray(),
+        return new Cultivation(name != null && _vaal.Contains(name), records.Any(m => m.Key.StartsWith(VaalMod, StringComparison.Ordinal)),
+            records.Where(m => _replaceable.Contains(m.Key)).Select(m => m.Key).ToArray(),
             VaalUniqueMods.ByPicture.TryGetValue(picture, out var added) ? catalog.Cultivated(added) : []);
     }
 }

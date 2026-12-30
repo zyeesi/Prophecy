@@ -27,11 +27,15 @@ public sealed record Orb(Rarity Needs, Rarity Makes, bool Removes, bool HasMinLe
 {
     public bool IsEssence => Kind == OrbKind.Essence;
 
+    /// <summary>What it adds depends on what the item can roll.</summary>
+    public bool NeedsPool => Kind is OrbKind.Random or OrbKind.Essence or OrbKind.Corrupt or OrbKind.CorruptAgain;
+
     public bool OnCorrupted => Kind is OrbKind.CorruptAgain or OrbKind.Cultivate;
 
     public bool WorksOn(Rarity rarity) => Kind switch
     {
-        OrbKind.Divine or OrbKind.Corrupt or OrbKind.CorruptAgain => true,
+        OrbKind.Divine => rarity != Rarity.Normal,
+        OrbKind.Corrupt or OrbKind.CorruptAgain => true,
         OrbKind.Remove => rarity is Rarity.Magic or Rarity.Rare,
         _ => rarity == Needs
     };

@@ -75,6 +75,15 @@ internal static class GameOffsets
     /// <summary>Row of ModEffectStats.dat: list (int64 count, then address) of references to Tags.dat, the kind of mods.</summary>
     public const int ModEffectTags = 0x10;
 
+    /// <summary>Row of Words.dat: address of the word.</summary>
+    public const int WordText = 0x4;
+
+    /// <summary>Row of Words.dat: list (int64 count, then address) of references to Tags.dat, the items that the word is for.</summary>
+    public const int WordTags = 0xC;
+
+    /// <summary>Row of Words.dat: list (int64 count, then address) of int32 values for those. 0 means that it is not for them.</summary>
+    public const int WordValues = 0x1C;
+
     /// <summary>Toggleable component of an omen: int32, 1 when it is active.</summary>
     public const int ToggleableActive = 0x18;
 }

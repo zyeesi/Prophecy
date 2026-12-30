@@ -44,7 +44,7 @@ public sealed unsafe class Panels
 
     private readonly Graphics _graphics;
     private readonly ProphecySettings _settings;
-    private ((Prediction, Picks, int Version, float FontSize, bool Weights) For, Table Mods, float Width, float TiersHeight) _measured;
+    private ((Prediction, Picks, int Version, nint Font, float FontSize, int MinRows, bool Weights) For, Table Mods, float Width, float TiersHeight) _measured;
     private ImDrawListPtr _list;
     private float _fontSize;
 
@@ -54,23 +54,28 @@ public sealed unsafe class Panels
         _settings = settings;
     }
 
-    /// <summary>True when the panel with the picks is shown.</summary>
     /// <param name="selected">Whose tiers to show.</param>
     /// <param name="removal">The selected one of those that may be removed. -1 when the selection is in the list of mods.</param>
-    public bool Draw(Prediction prediction, int selected, int removal, Picks picks, bool weightsLoaded, Rect label, Vector2 screen)
+    public void Draw(Prediction prediction, int selected, int removal, Picks picks, bool weightsLoaded, Rect label, Vector2 screen)
     {
         using var _ = Begin();
         if (prediction.Blocked != null)
         {
             Notice(prediction.Blocked, label, screen);
-            return false;
+            return;
         }
 
         if (prediction.Kind == OrbKind.Desecrate) // what it adds stays hidden
-            return DrawRemovals([.. Desecrated(prediction, picks), .. OmenRows(prediction.Omens, prediction)]);
+        {
+            DrawRemovals([.. Desecrated(prediction, picks), .. OmenRows(prediction.Omens, prediction)]);
+            return;
+        }
 
         if (prediction.Kind is OrbKind.Remove or OrbKind.Fracture)
-            return DrawRemovals([.. Removed(prediction, picks), .. OmenRows(prediction.Omens, prediction)]);
+        {
+            DrawRemovals([.. Removed(prediction, picks), .. OmenRows(prediction.Omens, prediction)]);
+            return;
+        }
 
         var families = prediction.Families;
         if (families.Count == 0)
@@ -83,7 +88,7 @@ public sealed unsafe class Panels
                 DrawTable(only, Layout.Place(Size(only), 0, label, screen));
             }
 
-            return false;
+            return;
         }
 
         var (mods, width, tiersHeight) = MeasureAll(prediction, picks, weightsLoaded);
@@ -98,30 +103,30 @@ public sealed unsafe class Panels
             others.Add(DrawBeside(Measure(Outcomes(prediction)), card, others, screen));
         if (OmenRows(prediction.Omens, prediction) is { Count: > 0 } omens)
             others.Add(DrawBeside(Measure(omens), card, others, screen));
-        return DrawPicked(card, under, others);
+        DrawPicked(card, under, others);
+        return;
 
         // Only what may be removed, without a list of mods.
-        bool DrawRemovals(List<Row> rows)
+        void DrawRemovals(List<Row> rows)
         {
             var table = Measure(rows);
             var at = Layout.Place(Size(table), 0, label, screen);
             DrawTable(table, at, removal);
-            return DrawPicked(new Rect(at.X, at.Y, Size(table).X, Size(table).Y), at.Y, [label]);
+            DrawPicked(new Rect(at.X, at.Y, Size(table).X, Size(table).Y), at.Y, [label]);
         }
 
-        bool DrawPicked(Rect beside, float level, List<Rect> taken)
+        void DrawPicked(Rect beside, float level, List<Rect> taken)
         {
             if ((prediction.Families.Count == 0 || picks.All.Count == 0) && picks.Marks(prediction).Count == 0)
-                return false;
+                return;
             var (rows, totals) = Picked(prediction, picks);
             DrawTotal(Measure(rows), totals, beside, level, taken, screen);
-            return true;
         }
     }
 
-    /// <summary>For the Divine Orb: the values of the item's mods. True when the panel with the picks is shown.</summary>
+    /// <summary>For the Divine Orb: the values of the item's mods.</summary>
     /// <param name="selected">Of the lines that can roll.</param>
-    public bool Draw(IReadOnlyList<RollLine> lines, int selected, Picks picks, Omens omens, Rect label, Vector2 screen)
+    public void Draw(IReadOnlyList<RollLine> lines, int selected, Picks picks, Omens omens, Rect label, Vector2 screen)
     {
         using var _ = Begin();
         var rolling = lines.Where(l => l.CanRoll).ToList();
@@ -136,10 +141,8 @@ public sealed unsafe class Panels
         var others = new List<Rect> { label };
         if (OmenRows(omens) is { Count: > 0 } rows)
             others.Add(DrawBeside(Measure(rows), card, others, screen));
-        if (rolling.All(l => picks.FindRoll(l.Key) == null))
-            return false;
-        DrawTotal(Measure(PickedRolls(rolling, picks)), 1, card, under, others, screen);
-        return true;
+        if (rolling.Any(l => picks.FindRoll(l.Key) != null))
+            DrawTotal(Measure(PickedRolls(rolling, picks)), 1, card, under, others, screen);
     }
 
     /// <summary>The list, and the frame and line of what goes under it.</summary>
@@ -289,7 +292,7 @@ public sealed unsafe class Panels
     /// </summary>
     private (Table Mods, float Width, float TiersHeight) MeasureAll(Prediction p, Picks picks, bool weightsLoaded)
     {
-        var key = (p, picks, picks.Version, _fontSize, weightsLoaded);
+        var key = (p, picks, picks.Version, (nint)ImGui.GetFont().Handle, _fontSize, _settings.MinRows.Value, weightsLoaded);
         if (_measured.For != key)
         {
             var mods = Measure(Mods(p, picks));

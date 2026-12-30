@@ -34,9 +34,12 @@ public sealed class Prophet : IDisposable
     private readonly Action<string> _error;
 
     private Task<ModCatalog> _loading;
-    private long _retryAt, _nextRefresh;
-    private bool _mouseErrorShown;
-    private (long Item, string Orb, WeightData Weights) _shown;
+    private ModCatalog _catalog;
+    private string _catalogError; // why the last reading failed
+    private long _retryAt, _retryMs = 30_000, _nextRefresh;
+    private string _mouseError;
+    private (long Item, string Orb, WeightData Weights, ModCatalog Catalog) _shown;
+    private string _fingerprint; // of what was calculated last, or null
     private Prediction _prediction;
     private ((Prediction, Picks, int Version) For, Prediction Prediction) _given; // the same for when a marked mod goes
     private IReadOnlyList<RollLine> _lines; // for the Divine Orb
@@ -61,110 +64,102 @@ public sealed class Prophet : IDisposable
 
     public void Dispose() => _mouse.Dispose();
 
+    public void LeaveArea() => _mouse.Unhook();
+
     /// <summary>The metadata path of the orb that is ready to be used, or null.</summary>
     public static string OrbPath(GameController gc)
     {
         var cursor = gc.IngameState.IngameUi.Cursor;
-        // The upper bits of the action aren't cleared by the game.
-        return ((int)cursor.Action & 0xFFFF) == (int)MouseActionType.UseItem ? cursor.BaseItemType?.Metadata : null;
+        // The action is one byte. The game does not clear the three after it.
+        return (byte)cursor.Action == (byte)MouseActionType.UseItem ? cursor.BaseItemType?.Metadata : null;
     }
 
     private bool InPeacefulArea() => _gc.Area.CurrentArea is { IsHideout: true } or { IsTown: true } or { IsPeaceful: true };
 
     public void Render(WeightData weights)
     {
-        // While Alt is held the game has no hovered item, so there is nothing to show then either.
-        if (_settings.OnlyInPeacefulAreas.Value && !InPeacefulArea() || OrbPath(_gc) is not { } path || Orb.Find(path) is not { } orb || !_settings.Currency.IsOn(orb) || !_gc.Window.IsForeground() ||
-            Hovered() is not var (item, label, slot) || MouseHook.IsDown((int)Keys.ShiftKey)) // Shift compares items, which leaves no room
+        if (ReadyOrb() is not var (path, orb) || !_settings.Currency.IsOn(orb) && !Blocks(orb))
         {
-            _mouse.Release();
-            _prediction = null;
-            _lines = null;
-            if (_settings.SavedItems.Value == 0)
-                _picks.Clear();
+            _mouse.Unhook();
+            Close();
             return;
         }
 
+        KeepMouse(); // already before an item is hovered, so that not even the first click gets through
+        // While Alt is held the game has no hovered item, so there is nothing to show then either.
+        if (Hovered() is not var (item, label, slot))
+        {
+            _mouse.Release();
+            Close(MouseHook.IsDown((int)Keys.ShiftKey)); // using an orb can make the game lose the item for a moment
+            return;
+        }
+
+        // First, so that it doesn't depend on what the panels show. A HUD window may be over the item.
+        _mouse.BlockClicks(Blocks(orb) && ItemReader.HasMods(item) && !ImGui.GetIO().WantCaptureMouse);
+        if (!_settings.Currency.IsOn(orb))
+        {
+            _mouse.ReleaseWheel();
+            Close();
+        }
+        else if (MouseHook.IsDown((int)Keys.ShiftKey)) // it compares items, which leaves no room
+        {
+            _mouse.ReleaseWheel();
+            _nextRefresh = 0; // the orb may be used now
+        }
+        else if (!RenderPanels(weights, path, orb, item, label, slot))
+            _mouse.ReleaseWheel();
+    }
+
+    /// <summary>The orb that is ready to be used, where the plugin works.</summary>
+    private (string Path, Orb Orb)? ReadyOrb() =>
+        (!_settings.OnlyInPeacefulAreas.Value || InPeacefulArea()) && OrbPath(_gc) is { } path && Orb.Find(path) is { } orb && _gc.Window.IsForeground()
+            ? (path, orb) : null;
+
+    /// <summary>It can only be used while Shift is held.</summary>
+    private bool Blocks(Orb orb) => _settings.ShiftToUse.Value && _settings.BlockedCurrency.IsOn(orb);
+
+    private void Close(bool keepPicks = false)
+    {
+        _shown = default;
+        _fingerprint = null;
+        _prediction = null;
+        _lines = null;
+        if (_settings.SavedItems.Value == 0 && !keepPicks)
+            _picks.Clear();
+    }
+
+    /// <summary>False when there is nothing to select, so the wheel isn't needed.</summary>
+    private bool RenderPanels(WeightData weights, string path, Orb orb, Entity item, Rect label, Vector2 slot)
+    {
         var window = _gc.Window.GetWindowRectangleTimeCache;
         var screen = new Vector2(window.Width, window.Height);
-        if (Catalog() is not { } catalog)
-        {
-            _panels.Message("reading the game's mods...", label, screen);
-            return;
-        }
-
+        var catalog = Catalog();
+        if (catalog == null || orb.NeedsPool && catalog.Problem != null)
+            return Message(catalog?.Problem ?? _catalogError ?? "reading the game's mods...");
         if (MinLevel(path, orb) is not { } minLevel)
-        {
-            _mouse.Release();
-            _panels.Message("this orb's minimum modifier level can't be read: scan TieredCurrencyLevel with OffsetScanner", label, screen);
-            return;
-        }
-
+            return Message("this orb's minimum modifier level can't be read: scan TieredCurrencyLevel with OffsetScanner");
         if (orb.IsEssence && _essences.Find(path) == null)
-        {
-            _mouse.Release();
-            _panels.Message("the table of essence modifiers can't be read: scan EssenceMod... with OffsetScanner", label, screen);
-            return;
-        }
-
+            return Message("the table of essence modifiers can't be read: scan EssenceMod... with OffsetScanner");
         if (orb.Kind == OrbKind.Desecrate && _abyss.Find(path) == null)
-        {
-            _mouse.Release();
-            _panels.Message("the table of orbs that desecrate can't be read: scan AbyssTicket... with OffsetScanner", label, screen);
-            return;
-        }
-
+            return Message("the table of orbs that desecrate can't be read: scan AbyssTicket... with OffsetScanner");
         if (orb.Kind == OrbKind.CorruptAgain && _architect.Classes(path).Count == 0 || orb.Kind == OrbKind.Cultivate && !_vaalUniques.Load())
-        {
-            _mouse.Release();
-            _panels.Message("the game's tables for this orb can't be read: scan UniqueOrigin..., MutatedUnique... and CorruptionCurrency... with OffsetScanner", label, screen);
-            return;
-        }
+            return Message("the game's tables for this orb can't be read: scan UniqueOrigin..., MutatedUnique... and CorruptionCurrency... with OffsetScanner");
 
-        var now = Environment.TickCount64;
-        var key = (item.Address, path, weights);
+        Refresh(catalog, weights, path, orb, item, slot, minLevel);
         if (orb.Kind == OrbKind.Divine)
-        {
-            if (_lines == null || key != _shown || now >= _nextRefresh)
-            {
-                _nextRefresh = now + RefreshMs;
-                _shown = key;
-                _locked = ItemReader.Read(_gc, item)?.Unchangeable;
-                _omens = ActiveOmens(orb);
-                _lines = Rolls(catalog, item);
-                if (_omens.OnlyImplicits)
-                    _lines = _lines.Select(l => l with { Fixed = !l.IsImplicit }).ToArray();
-                _current = _picks.Of(ItemReader.Id(_gc.Memory, item, slot), _settings.SavedItems.Value);
-            }
-
-            RenderRolls(label, screen);
-            return;
-        }
-
-        if (_prediction == null || key != _shown || now >= _nextRefresh)
-        {
-            _nextRefresh = now + RefreshMs;
-            _shown = key;
-            _prediction = Predict(catalog, weights, item, path, orb, minLevel);
-            _current = _picks.Of(ItemReader.Id(_gc.Memory, item, slot), _settings.SavedItems.Value);
-            if (_prediction?.Present.Count > 0) // none on a Unique, whose picks are for all its copies
-                _current.KeepMarks(_prediction.Present);
-        }
-
+            return _lines != null && RenderRolls(label, screen);
         if (_prediction == null) // not an item with mods
-        {
-            _mouse.Release();
-            return;
-        }
+            return false;
 
         if (_given.For != (_prediction, _current, _current.Version))
             _given = ((_prediction, _current, _current.Version), _current.Given(_prediction));
         var prediction = _given.Prediction;
         var (families, removals) = (prediction.Families, prediction.Removals);
         var (selected, removal) = (0, -1);
-        if (prediction.Blocked == null && families.Count + removals.Count > 0)
+        var canSelect = prediction.Blocked == null && families.Count + removals.Count > 0;
+        if (canSelect)
         {
-            HoldMouse();
+            _mouse.HoldWheel();
             var open = Enumerable.Range(0, families.Count).Where(i => families[i].CanRoll).ToList(); // the others are passed over
             var place = Math.Max(0, open.FindIndex(i => families[i].Family.Key == _selected));
             removal = removals.Select(r => r.Key).ToList().IndexOf(_selectedRemoval);
@@ -185,44 +180,89 @@ public sealed class Prophet : IDisposable
             else
                 _current.Scroll(removals[removal], orb.Kind == OrbKind.Fracture, tierSteps);
         }
-        else
-            _mouse.Release();
 
-        BlockClicks(_panels.Draw(prediction, selected, removal, _current, weights != null, label, screen));
+        _panels.Draw(prediction, selected, removal, _current, weights != null, label, screen);
+        return canSelect;
+
+        bool Message(string text)
+        {
+            _panels.Message(text, label, screen);
+            return false;
+        }
     }
 
-    private void RenderRolls(Rect label, Vector2 screen)
+    /// <summary>
+    /// Looks at the item now and then, and only calculates again when something about it has changed. When that fails, it is
+    /// tried again the next time.
+    /// </summary>
+    private void Refresh(ModCatalog catalog, WeightData weights, string path, Orb orb, Entity item, Vector2 slot, int minLevel)
+    {
+        var now = Environment.TickCount64;
+        var key = (item.Address, path, weights, catalog);
+        if (key == _shown && now < _nextRefresh)
+            return;
+        _nextRefresh = now + RefreshMs;
+        _current = _picks.Of(ItemReader.Id(_gc.Memory, item, slot), _settings.SavedItems.Value);
+        var active = OmenReader.Active(_gc);
+        var fingerprint = ItemReader.Fingerprint(_gc.Memory, item) is { } text ? $"{text}|{string.Join("|", active.Select(o => o.Path))}" : null;
+        if (key == _shown && fingerprint != null && fingerprint == _fingerprint)
+            return;
+
+        _shown = key;
+        _fingerprint = null;
+        _prediction = null;
+        _lines = null;
+        if (fingerprint == null) // not an item with mods
+            return;
+        if (orb.Kind == OrbKind.Divine)
+        {
+            _omens = Omens.For(orb, active);
+            if (ItemReader.Read(_gc, item) is not { } state)
+                return;
+            _locked = Prediction.WhyNot(state, orb, _omens);
+            var lines = Rolls(catalog, item);
+            _lines = _omens.OnlyImplicits ? lines.Select(l => l with { Fixed = !l.IsImplicit }).ToArray() : lines;
+        }
+        else
+        {
+            _prediction = Predict(catalog, weights, item, path, orb, minLevel);
+            if (_prediction == null)
+                return;
+            if (_prediction.Present.Count > 0) // none on a Unique, whose picks are for all its copies
+                _current.KeepMarks(_prediction.Present);
+        }
+
+        _fingerprint = fingerprint;
+    }
+
+    private bool RenderRolls(Rect label, Vector2 screen)
     {
         var rolling = _lines.Where(l => l.CanRoll).ToList();
         if (_locked != null || rolling.Count == 0)
         {
-            _mouse.Release();
-            if (_lines.Count > 0)
-                _panels.Message(_locked ?? (_omens.OnlyImplicits ? $"{_omens.Active[0]}: no implicit modifier of this item can change" : "No value of this item can change"), label, screen);
-            return;
+            _panels.Message(_locked ?? (_omens.OnlyImplicits ? $"{_omens.Active[0]}: no implicit modifier of this item can change" : "No value of this item can change"), label, screen);
+            return false;
         }
 
-        HoldMouse();
+        _mouse.HoldWheel();
         var selected = Math.Max(0, rolling.FindIndex(l => l.Key == _selectedLine));
         var (steps, valueSteps) = _mouse.Take();
         selected = Math.Clamp(selected + steps, 0, rolling.Count - 1);
         if (steps != 0 || valueSteps != 0)
             _selectedLine = rolling[selected].Key;
         _current.Scroll(rolling[selected], valueSteps);
-        BlockClicks(_panels.Draw(_lines, selected, _current, _omens, label, screen));
+        _panels.Draw(_lines, selected, _current, _omens, label, screen);
+        return true;
     }
 
-    /// <summary>With the setting on, an orb can only be used on an item with picks while Shift is held.</summary>
-    private void BlockClicks(bool hasPicks) =>
-        _mouse.BlockClicks(hasPicks && _settings.ShiftToUse.Value && !ImGui.GetIO().WantCaptureMouse); // a HUD window may be over the item
-
-    private void HoldMouse()
+    private void KeepMouse()
     {
-        _mouse.Hold();
-        if (_mouse.Error == null || _mouseErrorShown)
+        _mouse.Keep();
+        if (_mouse.Error == _mouseError)
             return;
-        _mouseErrorShown = true;
-        _error(_mouse.Error);
+        _mouseError = _mouse.Error;
+        if (_mouseError != null)
+            _error(_mouseError);
     }
 
     /// <summary>What a Divine Orb can do to the item.</summary>
@@ -236,6 +276,7 @@ public sealed class Prophet : IDisposable
     {
         if (ItemReader.Read(_gc, item) is not { } state)
             return null;
+        state = state with { CanBeRare = catalog.RareNames.Fit(state.Tags) };
         var itemClass = _gc.Files.BaseItemTypes.Translate(state.Path)?.ClassName;
         var omens = ActiveOmens(orb);
         if (orb.Kind == OrbKind.Remove)
@@ -285,18 +326,30 @@ public sealed class Prophet : IDisposable
         return (item, new Rect(rect.X, rect.Y, rect.Width, rect.Height), new Vector2(slot.X, slot.Y));
     }
 
-    /// <summary>Null while it is being read. When that fails, it is tried again after a while.</summary>
+    /// <summary>
+    /// Null while it is being read. When that fails, or something is missing, it is tried again after a while, and less and
+    /// less often.
+    /// </summary>
     public ModCatalog Catalog()
     {
-        if (_loading == null && Environment.TickCount64 >= _retryAt)
+        if (_loading is { IsCompleted: true })
+        {
+            if (_loading.IsCompletedSuccessfully)
+                _catalog = _loading.Result;
+            else
+                _catalogError = $"the game's modifiers can't be read: {_loading.Exception?.InnerException?.Message}";
+            if (!_loading.IsCompletedSuccessfully || _catalog.Problem != null)
+            {
+                _error(_loading.Exception?.InnerException?.ToString() ?? _catalog.Problem);
+                _retryAt = Environment.TickCount64 + _retryMs;
+                _retryMs *= 2;
+            }
+
+            _loading = null;
+        }
+
+        if (_loading == null && _catalog is not { Problem: null } && Environment.TickCount64 >= _retryAt)
             _loading = Task.Run(() => new ModCatalog(_gc));
-        if (_loading is not { IsCompleted: true })
-            return null;
-        if (_loading.IsCompletedSuccessfully)
-            return _loading.Result;
-        _error($"reading the game's mods failed: {_loading.Exception?.InnerException}");
-        _loading = null;
-        _retryAt = Environment.TickCount64 + 30_000;
-        return null;
+        return _catalog;
     }
 }

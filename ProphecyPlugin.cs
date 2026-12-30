@@ -46,6 +46,8 @@ public class ProphecyPlugin : BaseSettingsPlugin<ProphecySettings>
         _prophet = null;
     }
 
+    public override void AreaChange(AreaInstance area) => _prophet?.LeaveArea();
+
     // Nothing is there to draw until the plugin has been turned on once.
     public override void DrawSettings() => _menu?.Draw();
 

@@ -104,9 +104,10 @@ Poof btw
 | Setting | What it does | Default |
 |---|---|---|
 | Only in peaceful areas | The plugin only works in hideouts, towns and other areas without monsters | On |
-| Hold Shift to use currency | Once an item has picks, a left click with currency on it is blocked unless you hold Shift, so you can't use it by accident | Off |
 | Items to remember | How many items keep their picks | 10 |
-| Currency | Turns the plugin on or off for each kind of currency | All on |
+| Currency | Shows or hides the panels for each kind of currency | All on |
+| Hold Shift to use currency | A left click with currency on an item is blocked unless you hold Shift, so you can't use it by accident | Off |
+| - for each kind of currency | Which currency is blocked. The rest can be used without Shift | All on |
 | Show active omens | Shows the panel with your active omens. The odds include them either way | On |
 | Text size, fewest rows, background | How the panels look | |
 | Weights | Downloads the current affix weights. Do this after a patch | |

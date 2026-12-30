@@ -22,30 +22,44 @@ public sealed class ModCatalog
     private readonly GameController _gc;
     private readonly MonsterModNames _monsterMods;
     private readonly List<ModsDat.ModRecord> _affixes, _corruptions, _headhunter;
-    private readonly Dictionary<string, IReadOnlyList<ModFamily>> _byTags = new();
+    private readonly Dictionary<string, string[]> _types; // of each affix, by key: read once, because the addresses can change
+    private readonly Dictionary<string, IReadOnlyList<ModFamily>> _byTags = new(), _enchantments = new();
 
     public ModSpawns Spawns { get; }
     public ModText Text { get; }
+    public RareNames RareNames { get; }
+
+    /// <summary>Why it isn't known what items can roll, or null. The texts are there anyway.</summary>
+    public string Problem { get; }
 
     public ModCatalog(GameController gc)
     {
         _gc = gc;
         _monsterMods = new MonsterModNames(gc);
         Spawns = new ModSpawns(gc);
+        if (gc.Files.Mods.records.Count == 0)
+            throw new InvalidOperationException("Mods.dat is empty");
         if (!Spawns.OffsetFits)
-            throw new InvalidOperationException("ModRecordSpawnValues is not right any more: scan it with OffsetScanner");
+            Problem = "the modifiers that items can roll can't be read: scan ModRecordSpawnValues with OffsetScanner";
         Text = new ModText(gc);
+        RareNames = new RareNames(gc);
         _affixes = gc.Files.Mods.records.Values
             .Where(m => m is { AffixType: ModType.Prefix or ModType.Suffix } && Spawns.Values(m).Count > 0).ToList();
+        _types = _affixes.ToDictionary(m => m.Key, m => DatRows.Ids(gc.Memory, m.Address + GameOffsets.ModRecordTypeTags));
         _headhunter = gc.Files.Mods.records.Values.Where(m => m.Key?.StartsWith(HeadhunterKeys, StringComparison.Ordinal) == true).ToList();
         _corruptions = gc.Files.Mods.records.Values.Where(m => m is { AffixType: ModType.Corrupted } && Spawns.Values(m).Count > 0).ToList();
     }
 
     /// <summary>The enchantments that corruption can add to an item with these tags.</summary>
     /// <param name="headhunter">It is Headhunter, which has five of its own.</param>
-    public IReadOnlyList<ModFamily> Enchantments(HashSet<string> tags, bool headhunter) =>
-        _corruptions.Where(m => Spawns.Match(m, tags) != null).Select(m => Family($"corrupted|{m.Key}", [m]) with { Title = ModFamily.Enchantment })
-            .Concat(headhunter ? _headhunter.Select(Headhunter) : []).ToArray();
+    public IReadOnlyList<ModFamily> Enchantments(HashSet<string> tags, bool headhunter)
+    {
+        var key = Key(tags);
+        if (!_enchantments.TryGetValue(key, out var all))
+            _enchantments[key] = all = _corruptions.Where(m => Spawns.Match(m, tags) != null)
+                .Select(m => Family($"corrupted|{m.Key}", [m]) with { Title = ModFamily.Enchantment }).ToArray();
+        return headhunter ? all.Concat(_headhunter.Select(Headhunter)).ToArray() : all; // its names can still be missing, so it isn't kept
+    }
 
     /// <summary>
     /// "When stealing X, instead gain a random Abyss Modifier". X is stored as a number, and any of them is as likely.
@@ -65,7 +79,7 @@ public sealed class ModCatalog
 
     public IReadOnlyList<ModFamily> Families(HashSet<string> tags)
     {
-        var key = string.Join(",", tags.Order(StringComparer.Ordinal));
+        var key = Key(tags);
         if (_byTags.TryGetValue(key, out var known))
             return known;
 
@@ -75,6 +89,8 @@ public sealed class ModCatalog
                           string.Join(",", ModText.Stats(m).Select(s => s.Stat.Key)))
             .Select(g => Family(g.Key, g)).ToArray();
     }
+
+    private static string Key(HashSet<string> tags) => string.Join(",", tags.Order(StringComparer.Ordinal));
 
     /// <summary>
     /// What an essence can add to an item, as tiers of the families the item can roll. A mod that only comes from essences
@@ -115,7 +131,7 @@ public sealed class ModCatalog
         var tiers = mods.OrderByDescending(m => m.MinLevel).ToList();
         return new ModFamily(key, tiers[0].AffixType == ModType.Prefix, Groups(tiers[0]),
             tiers.Select((m, i) => new ModTier(m.Key, i + 1, m.MinLevel, Text.Ranges(m), Text.Values(m))).ToArray())
-            { Types = DatRows.Ids(_gc.Memory, tiers[0].Address + GameOffsets.ModRecordTypeTags) };
+            { Types = _types.GetValueOrDefault(tiers[0].Key, []) };
     }
 
     public static string[] Groups(ModsDat.ModRecord mod) => mod.Groups?.ToArray() ?? Array.Empty<string>();

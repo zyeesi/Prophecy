@@ -252,6 +252,9 @@ public sealed record Prediction
             reasons.Add($"Item Level is too high for this currency: {item.ItemLevel}, maximum {maxItemLevel}");
         if (item.Mods.Any(m => m.Desecrated))
             reasons.Add("The item already has a desecrated modifier, and can have only one");
+        if (omens is { Conflict: null, Adds: { } adds } && mark.Any(m => m.Prefix != adds))
+            reasons.Add($"This combination is not valid:\n{string.Join("\n", omens.Active)}\n" +
+                        $"{text?.Invoke(mark[0].Key) ?? mark[0].Key} ({(adds ? "suffix" : "prefix")})");
         if (reasons.Count == 0 && full && gone.Count == 0)
             reasons.Add(omens.Adds is { } side && item.Mods.Any(m => !m.Fractured)
                 ? $"The item has no room for a {(side ? "prefix" : "suffix")}, and none that can be removed"
@@ -344,8 +347,17 @@ public sealed record Prediction
     }
 
     /// <summary>Why the orb can't be used on the item, whatever it would add. Null when it can.</summary>
-    private static string WhyNot(ItemState item, Orb orb, Omens omens = null) =>
-        (orb.OnCorrupted ? item.Locked : item.Unchangeable) ?? omens?.Conflict ?? (orb.WorksOn(item.Rarity) ? null : $"This currency needs a {(orb.Kind == OrbKind.Remove ? "Magic or " : "")}{Name(orb.Needs)} item, this one is {Name(item.Rarity)}");
+    public static string WhyNot(ItemState item, Orb orb, Omens omens = null) =>
+        (orb.OnCorrupted ? item.Locked : item.Unchangeable) ?? omens?.Conflict
+        ?? (orb.Makes == Rarity.Rare && !item.CanBeRare ? "This kind of item can't be Rare"
+            : orb.WorksOn(item.Rarity) ? null : $"This currency needs a {Needs(orb)} item, this one is {Name(item.Rarity)}");
+
+    private static string Needs(Orb orb) => orb.Kind switch
+    {
+        OrbKind.Divine => "Magic, Rare or Unique",
+        OrbKind.Remove => "Magic or Rare",
+        _ => Name(orb.Needs)
+    };
 
     private static string Name(Rarity rarity) => rarity == Rarity.Other ? "Unique" : rarity.ToString();
 
