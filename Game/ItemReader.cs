@@ -36,7 +36,8 @@ public static class ItemReader
         var name = Name(memory, mods);
         // The item level doesn't matter for a unique item: orbs do the same to all with that name.
         var isUnique = name != null && mods.ItemRarity == ItemRarity.Unique;
-        return new ItemId(isUnique ? item.Path : $"{item.Path}|{mods?.ItemLevel}", name, (int)MathF.Round(place.X), (int)MathF.Round(place.Y));
+        return new ItemId(isUnique ? item.Path : $"{item.Path}|{mods?.ItemLevel}", name,
+            ((int)MathF.Round(place.X), (int)MathF.Round(place.Y)));
     }
 
     /// <summary>

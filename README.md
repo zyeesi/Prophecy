@@ -14,8 +14,6 @@ Pick up a currency item for use (right click) and hover an item.
   - On a modifier that may be removed, it marks the ones you are fine with losing.  
   - With a Divine Orb, it picks a value.
 
-Your picks are remembered for each item until HUD closes.
-
 ## Reading the odds
 
 ![Vaal Cultivation Orb on a Coward's Legacy](Samples/Sample_VaalCultivation.png)
@@ -80,8 +78,9 @@ Active omens in your inventory are included in the odds. A panel lists them and 
 **Vaal Orb**
 
 ![Vaal Orb on Headhunter](Samples/Sample_Vaal.png)  
+
+**Architect's Orb**
 ![Architect's Orb on Headhunter](Samples/Sample_DoubleCorrupt.png)  
-Poof btw
 
 **Perfect Chaos Orb**
 
@@ -98,6 +97,15 @@ Poof btw
 **Greater Orb of Augmentation**
 
 ![Greater Orb of Augmentation on a spear](Samples/Sample_GreaterAug.png)
+
+## Picks Memory
+
+| Rarity | Remembered by |
+|---|---|
+| Normal | Base type, item level |
+| Magic | Base type, item level |
+| Rare | Name, base type, item level |
+| Unique | Name, base type |
 
 ## Settings
 

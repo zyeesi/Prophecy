@@ -28,6 +28,15 @@ public sealed class Picks
     /// <summary>Goes up with each change.</summary>
     public int Version { get; private set; }
 
+    public Picks Copy()
+    {
+        var copy = new Picks();
+        copy._all.AddRange(_all);
+        copy._rolls.AddRange(_rolls);
+        copy._marks.AddRange(_marks);
+        return copy;
+    }
+
     public Pick Find(string key) => _all.Find(p => p.Key == key);
 
     /// <summary>

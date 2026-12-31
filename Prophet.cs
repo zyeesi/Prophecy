@@ -202,7 +202,8 @@ public sealed class Prophet : IDisposable
         if (key == _shown && now < _nextRefresh)
             return;
         _nextRefresh = now + RefreshMs;
-        _current = _picks.Of(ItemReader.Id(_gc.Memory, item, slot), _settings.SavedItems.Value);
+        var id = ItemReader.Id(_gc.Memory, item, slot);
+        _current = _picks.Of(id, _settings.SavedItems.Value);
         var active = OmenReader.Active(_gc);
         var fingerprint = ItemReader.Fingerprint(_gc.Memory, item) is { } text ? $"{text}|{string.Join("|", active.Select(o => o.Path))}" : null;
         if (key == _shown && fingerprint != null && fingerprint == _fingerprint)
@@ -228,7 +229,7 @@ public sealed class Prophet : IDisposable
             _prediction = Predict(catalog, weights, item, path, orb, minLevel);
             if (_prediction == null)
                 return;
-            if (_prediction.Present.Count > 0) // none on a Unique, whose picks are for all its copies
+            if (id.Name != null && _prediction.Present.Count > 0) // only for a Rare: the others share their picks, and a Unique has none here
                 _current.KeepMarks(_prediction.Present);
         }
 
