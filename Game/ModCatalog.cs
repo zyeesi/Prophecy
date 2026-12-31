@@ -77,17 +77,19 @@ public sealed class ModCatalog
         };
     }
 
-    public IReadOnlyList<ModFamily> Families(HashSet<string> tags)
+    /// <param name="runeTags">Those of the tags that the item has from socketed runes. Their mods are families of their own.</param>
+    public IReadOnlyList<ModFamily> Families(HashSet<string> tags, IReadOnlyList<string> runeTags)
     {
         var key = Key(tags);
         if (_byTags.TryGetValue(key, out var known))
             return known;
 
         // Mods that share groups can still be different mods (+levels of fire, of minion skills...), hence the stats.
-        return _byTags[key] = _affixes.Where(m => Spawns.Match(m, tags) != null)
-            .GroupBy(m => $"{m.AffixType}|{string.Join(",", Groups(m).Order(StringComparer.Ordinal))}|" +
-                          string.Join(",", ModText.Stats(m).Select(s => s.Stat.Key)))
-            .Select(g => Family(g.Key, g)).ToArray();
+        // Faster and slower are the same stat, but not tiers of each other.
+        return _byTags[key] = _affixes.Select(m => (Mod: m, Tag: Spawns.Match(m, tags))).Where(m => m.Tag != null)
+            .GroupBy(m => (Rune: runeTags.Contains(m.Tag) ? m.Tag : null, Key: $"{m.Mod.AffixType}|{string.Join(",", Groups(m.Mod).Order(StringComparer.Ordinal))}|" +
+                          string.Join(",", ModText.Stats(m.Mod).Select(s => s.Max < 0 ? $"-{s.Stat.Key}" : s.Stat.Key))), m => m.Mod)
+            .Select(g => g.Key.Rune is { } rune ? Family($"{rune}|{g.Key.Key}", g) with { Rune = char.ToUpperInvariant(rune[0]) + rune[1..] } : Family(g.Key.Key, g)).ToArray();
     }
 
     private static string Key(HashSet<string> tags) => string.Join(",", tags.Order(StringComparer.Ordinal));
@@ -97,7 +99,7 @@ public sealed class ModCatalog
     /// is a family of its own.
     /// </summary>
     /// <param name="weight">How likely a mod normally is on the item, by key. For outcomes without a weight of their own.</param>
-    public IReadOnlyList<(ModFamily Family, string Key, int Weight)> Added(IReadOnlyList<EssenceMod> table, string itemClass, HashSet<string> tags, Func<string, int?> weight)
+    public IReadOnlyList<(ModFamily Family, string Key, int Weight)> Added(IReadOnlyList<EssenceMod> table, string itemClass, HashSet<string> tags, IReadOnlyList<string> runeTags, Func<string, int?> weight)
     {
         var result = new List<(ModFamily, string, int)>();
         foreach (var entry in table.Where(e => e.Classes.Contains(itemClass)))
@@ -107,7 +109,7 @@ public sealed class ModCatalog
             var known = mods.All(m => weight(m.Mod) > 0);
             foreach (var (key, own) in mods)
                 if (Record(key) is { } mod)
-                    result.Add((Families(tags).FirstOrDefault(f => f.Tiers.Any(t => t.Key == key)) ?? Family($"essence|{key}", [mod]), key, own ?? (known ? weight(key) : null) ?? 1));
+                    result.Add((Families(tags, runeTags).FirstOrDefault(f => f.Tiers.Any(t => t.Key == key)) ?? Family($"essence|{key}", [mod]), key, own ?? (known ? weight(key) : null) ?? 1));
         }
 
         return result;

@@ -16,6 +16,9 @@ namespace Prophecy.Game;
 /// <summary>Reads an item as it is now.</summary>
 public static class ItemReader
 {
+    private const string SuffixRune = "Metadata/Items/SoulCores/RuneWarpingAdditionalSuffix"; // Serle's Triumph
+    private const string CraftedRune = "Metadata/Items/SoulCores/RuneWarpingAdditionalCraftedMod"; // Astrid's Creativity
+
     /// <summary>
     /// The item's tags as the game has them. Not HUD's MoreTagsFromPath: that guesses from the path, and gives a
     /// sceptre the tag "weapon", which lets in a hundred mods it can't roll.
@@ -90,10 +93,16 @@ public static class ItemReader
                 Add(value);
         }
 
+        foreach (var socketed in Socketed(item))
+            Add(socketed);
         return text.ToString();
     }
 
     public static bool HasMods(Entity item) => item.GetComponent<Mods>() is { Address: not 0 };
+
+    /// <summary>The metadata paths of the runes and other items in its sockets.</summary>
+    public static IReadOnlyList<string> Socketed(Entity item) =>
+        item.GetComponent<Sockets>()?.SocketedItems?.Select(s => s.ItemEntity?.Path).Where(p => p != null).ToArray() ?? [];
 
     /// <summary>By the mod that only Headhunter has, so in any language.</summary>
     public static bool IsHeadhunter(Entity item) =>
@@ -131,6 +140,7 @@ public static class ItemReader
             .SelectMany(m => (m.ModRecord?.StatNames ?? []).Zip(m.Values ?? []))
             .Where(s => s.First?.MatchingStat == stat).Sum(s => s.Second);
 
+        var socketed = Socketed(item);
         var enchantments = (mods.ItemMods ?? new List<ItemMod>()).Select(m => m.ModRecord)
             .Where(m => m != null && (m.AffixType == ModType.Corrupted || m.Key.StartsWith(ModCatalog.HeadhunterKeys, StringComparison.Ordinal)));
         var locked = mods.IsMirrored ? "The item is mirrored, so its modifiers can't change"
@@ -138,8 +148,11 @@ public static class ItemReader
             : !mods.Identified && rarity != Rarity.Normal ? "The item has to be identified first"
             : null;
         return new ItemState(item.Path, tags, rarity, mods.ItemLevel, affixes,
-            Extra(GameStat.LocalMaximumPrefixesAllowed), Extra(GameStat.LocalMaximumSuffixesAllowed), locked, Quality(gc.Memory, mods), item.GetComponent<Base>()?.isCorrupted == true)
-            { Enchantments = enchantments.Select(ModCatalog.Groups).ToArray(), TwiceCorrupted = ItemFlags.IsTwiceCorrupted(gc.Memory, item.GetComponent<Base>()) };
+            Extra(GameStat.LocalMaximumPrefixesAllowed), Extra(GameStat.LocalMaximumSuffixesAllowed) + socketed.Count(p => p == SuffixRune), locked, Quality(gc.Memory, mods), item.GetComponent<Base>()?.isCorrupted == true)
+        {
+            Enchantments = enchantments.Select(ModCatalog.Groups).ToArray(), TwiceCorrupted = ItemFlags.IsTwiceCorrupted(gc.Memory, item.GetComponent<Base>()),
+            CraftedLimit = 1 + socketed.Count(p => p == CraftedRune)
+        };
     }
 
     /// <summary>From catalysts. Null when it has none.</summary>

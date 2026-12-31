@@ -342,8 +342,8 @@ public sealed unsafe class Panels
         for (var i = 0; i < p.Families.Count; i++)
         {
             var family = p.Families[i];
-            if (i == 0 || family.Family.Prefix != p.Families[i - 1].Family.Prefix)
-                rows.Add(AffixTitle(p, family.Family.Prefix, family.Family.Title));
+            if (i == 0 || (family.Family.Rune, family.Family.Prefix) != (p.Families[i - 1].Family.Rune, p.Families[i - 1].Family.Prefix))
+                rows.Add(AffixTitle(p, family.Family.Prefix, family.Family.Title, family.Family.Rune));
             rows.Add(new Row(new[] { new Cell(Percent(family.Odds), family.CanRoll ? Normal : Dim, true), new Cell(family.Text, family.CanRoll ? Good : Dim) }, i));
             if (picks.Find(family.Family.Key) is not { } pick)
                 continue;
@@ -466,9 +466,10 @@ public sealed unsafe class Panels
             rows.Add(Cells("", mark.Text, Percent(odds), OneIn(odds), odds > 0 ? Normal : Dim, odds <= 0 ? Dim : fracture ? Good : Warn));
         }
 
-        foreach (var affix in added.GroupBy(pick => (pick.Prefix, pick.Title)).OrderBy(g => g.Key.Title != null).ThenByDescending(g => g.Key.Prefix)) // prefixes first
+        foreach (var affix in added.GroupBy(pick => (pick.Prefix, pick.Title, pick.Rune)).OrderBy(g => g.Key.Title != null)
+                     .ThenBy(g => g.Key.Rune, StringComparer.Ordinal).ThenByDescending(g => g.Key.Prefix)) // as in the list
         {
-            rows.Add(AffixTitle(p, affix.Key.Prefix, affix.Key.Title));
+            rows.Add(AffixTitle(p, affix.Key.Prefix, affix.Key.Title, affix.Key.Rune));
             foreach (var pick in affix)
             {
                 var odds = Picks.Odds(pick, p);
@@ -602,8 +603,8 @@ public sealed unsafe class Panels
 
     private static string Number(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
 
-    private static Row AffixTitle(Prediction p, bool prefix, string title = null) =>
-        Line(title ?? (prefix ? $"Prefix {p.Prefixes}/{p.PrefixLimit}" : $"Suffix {p.Suffixes}/{p.SuffixLimit}"), Title);
+    private static Row AffixTitle(Prediction p, bool prefix, string title = null, string rune = null) =>
+        Line(title ?? (rune == null ? "" : $"{rune} ") + (prefix ? $"Prefix {p.Prefixes}/{p.PrefixLimit}" : $"Suffix {p.Suffixes}/{p.SuffixLimit}"), Title);
 
     private static Row Line(string text, Color color) => new(new[] { new Cell(text, color) });
 

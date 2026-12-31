@@ -84,6 +84,9 @@ internal static class GameOffsets
     /// <summary>Row of Words.dat: list (int64 count, then address) of int32 values for those. 0 means that it is not for them.</summary>
     public const int WordValues = 0x1C;
 
+    /// <summary>Row of Expedition2WarpingRuneStatToTag.dat: reference to the row of Tags.dat that an item with the rune gets.</summary>
+    public const int WarpingRuneTag = 0x10;
+
     /// <summary>Toggleable component of an omen: int32, 1 when it is active.</summary>
     public const int ToggleableActive = 0x18;
 }

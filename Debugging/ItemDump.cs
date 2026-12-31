@@ -116,6 +116,10 @@ public sealed class ItemDump
 
         var itemBase = item.GetComponent<Base>();
         Field("Base.Info.TagsDat", () => Join(itemBase?.Info?.TagsDat?.Select(t => t?.Key)));
+        Field("LocalStats", () => Join(item.GetComponent<LocalStats>()?.StatDictionary?.Select(s => $"{s.Key}={s.Value}")));
+        Field("Sockets.SocketedItems", () => Join(ItemReader.Socketed(item)));
+        IReadOnlyList<string> runeTags = null;
+        Field("WarpingRunes.Tags", () => (runeTags = _prophet?.RuneTags(item)) == null ? null : Join(runeTags));
         Field("RenderItem.ResourcePath", () => item.GetComponent<RenderItem>()?.ResourcePath);
         Field("Base.isCorrupted", () => itemBase?.isCorrupted);
 
@@ -137,6 +141,7 @@ public sealed class ItemDump
         DumpTooltip(icon.Tooltip);
 
         var tags = ItemReader.Tags(item); // not MoreTagsFromPath: it is wrong for sceptres
+        tags.UnionWith(runeTags ?? []);
         DumpPrediction(item);
         return tags;
     }

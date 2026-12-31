@@ -52,7 +52,7 @@ public sealed record Prediction
 {
     /// <summary>Why the orb can't be used, or null.</summary>
     public string Blocked { get; private init; }
-    /// <summary>Prefixes first, then the likeliest first.</summary>
+    /// <summary>Those of runes last. Of each kind prefixes first, then the likeliest first.</summary>
     public IReadOnlyList<FamilyOdds> Families { get; private init; } = Array.Empty<FamilyOdds>();
     public int Prefixes { get; private init; }
     public int Suffixes { get; private init; }
@@ -167,7 +167,7 @@ public sealed record Prediction
             return this;
         var families = Families.Select(f => !odds.ContainsKey(f.Family.Key) ? f.Impossible() : f.Odds is not > 0 ? f
             : new FamilyOdds(f.Family, f.Tiers.Select(t => t with { Odds = t.Odds * odds[f.Family.Key] / f.Odds }).ToArray()))
-            .OrderByDescending(f => f.Family.Prefix).ThenByDescending(f => f.Odds ?? -1).ToArray(); // equal ones keep their order
+            .OrderBy(f => f.Family.Rune, StringComparer.Ordinal).ThenByDescending(f => f.Family.Prefix).ThenByDescending(f => f.Odds ?? -1).ToArray(); // equal ones keep their order
         return this with
         {
             Families = families, Firsts = Firsts.Count > 0 ? firsts : Firsts,
@@ -318,8 +318,9 @@ public sealed record Prediction
         omens = orb.Removes ? omens ?? Omens.None : Omens.None;
         if (WhyNot(item, orb, omens) is { } reason)
             return Result(item, orb, reason, omens: omens);
-        if (item.Mods.Any(m => m.Crafted))
-            return Result(item, orb, "The item already has a crafted modifier, and can have only one", omens: omens);
+        if (item.Mods.Count(m => m.Crafted) is var crafted && crafted >= item.CraftedLimit)
+            return Result(item, orb, crafted == 1 ? "The item already has a crafted modifier, and can have only one"
+                : $"The item already has {crafted} crafted modifiers, and can't have more", omens: omens);
         if (mods.Count == 0)
             return Result(item, orb, "This currency has no modifier for this kind of item", omens: omens);
         var taken = item.Mods.SelectMany(m => m.Groups).ToHashSet();
@@ -367,7 +368,7 @@ public sealed record Prediction
         IReadOnlyList<AddedMod> firsts = null, IReadOnlyList<RemovalCase> cases = null)
     {
         var prefixes = item.Mods.Count(m => m.Prefix);
-        var sorted = (families ?? []).OrderByDescending(f => f.Family.Prefix).ThenByDescending(f => f.Family.AnyOf != null).ThenByDescending(f => f.Odds ?? -1)
+        var sorted = (families ?? []).OrderBy(f => f.Family.Rune, StringComparer.Ordinal).ThenByDescending(f => f.Family.Prefix).ThenByDescending(f => f.Family.AnyOf != null).ThenByDescending(f => f.Odds ?? -1)
             .ThenBy(f => f.Family.Key, StringComparer.Ordinal).ToArray();
         return new Prediction
         {

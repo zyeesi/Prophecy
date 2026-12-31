@@ -30,6 +30,7 @@ public sealed class Prophet : IDisposable
     private readonly AbyssTable _abyss;
     private readonly ArchitectTable _architect;
     private readonly VaalUniques _vaalUniques;
+    private readonly WarpingRunes _runes;
     private readonly MouseHook _mouse = new();
     private readonly Action<string> _error;
 
@@ -45,6 +46,7 @@ public sealed class Prophet : IDisposable
     private IReadOnlyList<RollLine> _lines; // for the Divine Orb
     private Omens _omens = Omens.None; // the same
     private string _locked;
+    private IReadOnlyList<string> _runeTags = []; // null when they can't be read
     private readonly PickMemory _picks = new();
     private Picks _current;
     private string _selected, _selectedRemoval, _selectedLine; // the key, so it stays selected on the next item
@@ -59,6 +61,7 @@ public sealed class Prophet : IDisposable
         _abyss = new AbyssTable(gc);
         _architect = new ArchitectTable(gc);
         _vaalUniques = new VaalUniques(gc);
+        _runes = new WarpingRunes(gc);
         _error = error;
     }
 
@@ -146,6 +149,8 @@ public sealed class Prophet : IDisposable
             return Message("the game's tables for this orb can't be read: scan UniqueOrigin..., MutatedUnique... and CorruptionCurrency... with OffsetScanner");
 
         Refresh(catalog, weights, path, orb, item, slot, minLevel);
+        if (orb.NeedsPool && _runeTags == null)
+            return Message("the modifiers that this item's rune allows can't be read: scan WarpingRuneTag with OffsetScanner");
         if (orb.Kind == OrbKind.Divine)
             return _lines != null && RenderRolls(label, screen);
         if (_prediction == null) // not an item with mods
@@ -205,7 +210,9 @@ public sealed class Prophet : IDisposable
         var id = ItemReader.Id(_gc.Memory, item, slot);
         _current = _picks.Of(id, _settings.SavedItems.Value);
         var active = OmenReader.Active(_gc);
-        var fingerprint = ItemReader.Fingerprint(_gc.Memory, item) is { } text ? $"{text}|{string.Join("|", active.Select(o => o.Path))}" : null;
+        _runeTags = RuneTags(item);
+        var fingerprint = ItemReader.Fingerprint(_gc.Memory, item) is { } text
+            ? $"{text}|{string.Join("|", active.Select(o => o.Path).Concat(_runeTags ?? []))}" : null;
         if (key == _shown && fingerprint != null && fingerprint == _fingerprint)
             return;
 
@@ -272,12 +279,16 @@ public sealed class Prophet : IDisposable
     /// <summary>0 for an orb without one, null when it can't be read.</summary>
     public int? MinLevel(string path, Orb orb) => orb.HasMinLevel ? _levels.Find(path) : 0;
 
+    /// <summary>What its socketed runes add to its tags. Null when that can't be read.</summary>
+    public IReadOnlyList<string> RuneTags(Entity item) => _runes.Tags(item);
+
     /// <summary>Null when it isn't an item with mods.</summary>
     public Prediction Predict(ModCatalog catalog, WeightData weights, Entity item, string path, Orb orb, int minLevel)
     {
         if (ItemReader.Read(_gc, item) is not { } state)
             return null;
-        state = state with { CanBeRare = catalog.RareNames.Fit(state.Tags) };
+        var runeTags = RuneTags(item) ?? [];
+        state = state with { CanBeRare = catalog.RareNames.Fit(state.Tags), Tags = [.. state.Tags, .. runeTags], RuneTags = runeTags };
         var itemClass = _gc.Files.BaseItemTypes.Translate(state.Path)?.ClassName;
         var omens = ActiveOmens(orb);
         if (orb.Kind == OrbKind.Remove)
@@ -294,9 +305,9 @@ public sealed class Prophet : IDisposable
             return _abyss.Find(path) is { } abyss
                 ? Prediction.Desecrate(state, orb, itemClass, abyss.Classes, abyss.MaxItemLevel, catalog.TextOf, omens) : null;
         if (orb.IsEssence)
-            return Prediction.Make(state, orb, catalog.Added(_essences.Find(path) ?? [], itemClass, state.Tags,
+            return Prediction.Make(state, orb, catalog.Added(_essences.Find(path) ?? [], itemClass, state.Tags, state.RuneTags,
                 key => weights?.Weight(state.Path, key)), catalog.TextOf, omens);
-        return Prediction.Make(state, orb, minLevel, catalog.Families(state.Tags), tier => weights?.Weight(state.Path, tier.Key),
+        return Prediction.Make(state, orb, minLevel, catalog.Families(state.Tags, state.RuneTags), tier => weights?.Weight(state.Path, tier.Key),
             catalog.TextOf, omens);
     }
 

@@ -7,7 +7,7 @@ namespace Prophecy.Crafting;
 /// <summary>A mod the user wants, with its worst tier that is still good enough.</summary>
 /// <param name="Key">The mod's ModFamily.Key.</param>
 /// <param name="Tier">By index, 0 is the best.</param>
-public sealed record Pick(string Key, bool Prefix, int Tier, ModTier Text, string Title = null);
+public sealed record Pick(string Key, bool Prefix, int Tier, ModTier Text, string Title = null, string Rune = null);
 
 /// <summary>A mod on the item that the user wants to lose, or to fracture.</summary>
 /// <param name="Key">Of the mod.</param>
@@ -63,7 +63,7 @@ public sealed class Picks
         }
 
         var pick = new Pick(family.Family.Key, family.Family.Prefix, tiers[to], family.Tiers[tiers[to]].Tier,
-            family.Family.Title);
+            family.Family.Title, family.Family.Rune);
         if (at < 0)
             _all.Add(pick);
         else

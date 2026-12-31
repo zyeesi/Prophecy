@@ -69,6 +69,26 @@ Active omens in your inventory are included in the odds. A panel lists them and 
 | Abyssal bones | Sinistral and Dextral Necromancy |
 | Divine Orb | The Blessed |
 
+### Supported runes
+
+When one of these is socketed in the item, the modifiers it allows are included in the odds. They are listed below the regular ones, as "Decay Prefix" and "Decay Suffix" for example.
+
+| Rune | Socketed in | Modifiers |
+|---|---|---|
+| Katla's Gloom | Gloves | Decay |
+| Kolr's Hunt | Gloves | Marksman |
+| Uhtred's Sidereus | Boots | Chronomancy |
+| Vorana's Carnage | Helmet | Berserking |
+| Medved's Tending | Body Armour | Soul |
+| Thrud's Might | Weapon | Destruction |
+
+These raise what an item can have:
+
+| Rune | Socketed in | Effect |
+|---|---|---|
+| Serle's Triumph | Any equipment | One more suffix |
+| Astrid's Creativity | Any equipment | One more crafted modifier |
+
 ### Examples
 
 **Divine Orb**
@@ -130,6 +150,7 @@ Read from the game while you play:
 - Minimum modifier level and maximum item level of currency
 - Desecrating currency: which items it works on
 - Active omens
+- Socketed runes, and which modifiers they allow
 - Corruption enchantments
 - Vaal Uniques: which modifiers can be replaced
 

@@ -7,7 +7,7 @@ using Prophecy.Offsets;
 
 namespace Prophecy.Game;
 
-/// <summary>How a mod got on the item. An item can have at most one desecrated and one crafted mod.</summary>
+/// <summary>How a mod got on the item. An item can have at most one desecrated mod, and one crafted mod unless a rune allows more.</summary>
 [Flags]
 public enum ModOrigin : byte
 {
