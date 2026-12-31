@@ -39,7 +39,12 @@ public sealed class ModText
             {
                 if (!_byStat.TryGetValue(stat, out var list))
                     _byStat[stat] = list = new List<Entry>();
-                list.Add(entry);
+                // The game's file has some twice, a few of them with an older wording first.
+                var same = list.FindIndex(e => e.Stats.SequenceEqual(entry.Stats));
+                if (same < 0)
+                    list.Add(entry);
+                else if (entry.Sections.Length > 0)
+                    list[same] = entry;
             }
         }
     }
